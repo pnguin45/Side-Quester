@@ -1,25 +1,30 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server/app.js';
+import { startFakeTurso } from './fake-turso.js';
 import * as G from '../server/game.js';
 import { CATALOG } from '../server/quests.js';
 
-let server, base, dir;
+// Set TEST_BACKEND=turso to run every test through the Turso (HTTP) database code path.
+const TURSO = process.env.TEST_BACKEND === 'turso';
+let server, base, dir, fake;
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'sq-'));
-  const app = createApp({
+  if (TURSO) fake = await startFakeTurso(join(dir, 'sidequest.db'), 'test-token');
+  const app = await createApp({
     dataDir: dir, authLimit: 1000,
+    ...(TURSO ? { tursoUrl: fake.url, tursoToken: 'test-token' } : {}),
     questMaster: async () => ({ t: 'Bench poet', d: 'Write a haiku on three benches.', steps: ['Find a bench', 'Write'], m: 40, co: 0, c: 'Creative', r: 'e' }),
   });
   server = createServer((q, s) => app.handle(q, s));
   await new Promise(r => server.listen(0, r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
+after(() => { server.close(); fake?.close(); rmSync(dir, { recursive: true, force: true }); });
 
 function client() {
   let jar = '';
@@ -192,6 +197,7 @@ test('quest master quests are signed', async () => {
 test('custom quests and account deletion', async () => {
   const a = client();
   await a.post('/api/signup', { username: 'rae', password: 'correct horse' });
+  const raeId = (await a.get('/api/me')).body.user.id;
   const c = await a.post('/api/quests/custom', { t: 'Gelato tour', d: 'Every flavor', c: 'Food', r: 'e' });
   assert.equal(c.status, 201);
   const roll = await a.post('/api/roll', { filters: { time: 90, cost: 0, w: 'b', lo: 'b', en: 1, cats: ['Food'] } });
@@ -199,9 +205,12 @@ test('custom quests and account deletion', async () => {
   const acc = await a.post('/api/active', { questId: c.body.quest.id });
   await a.post(`/api/active/${acc.body.id}/complete`, { photo: PNG });
   assert.equal((await a.post('/api/me/delete', { password: 'nope nope' })).status, 401);
-  const before = readdirSync(join(dir, 'uploads')).length;
   assert.equal((await a.post('/api/me/delete', { password: 'correct horse' })).status, 200);
-  assert.equal(readdirSync(join(dir, 'uploads')).length, before - 1);
+  const { DatabaseSync } = await import('node:sqlite');
+  const raw = new DatabaseSync(join(dir, 'sidequest.db'));
+  for (const t of ['photos', 'completions', 'active', 'custom_quests', 'sessions']) assert.equal(raw.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).get(raeId).n, 0);
+  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'rae'").get().n, 0);
+  raw.close();
   assert.equal((await a.get('/api/me')).status, 401);
 });
 
@@ -211,4 +220,22 @@ test('serves the app and blocks path traversal', async () => {
   assert.match(r.headers.get('content-security-policy'), /script-src 'self'/);
   const t = await fetch(base + '/..%2f..%2fpackage.json');
   assert.ok(!(await t.text()).includes('"name": "sidequest"'));
+});
+
+test('a failed batch changes nothing, on both backends', async () => {
+  const { openDb } = await import('../server/db.js');
+  const d2 = mkdtempSync(join(tmpdir(), 'sqb-'));
+  const f = await startFakeTurso(join(d2, 't.db'), 'tok');
+  for (const db of [await openDb({ file: join(d2, 'l.db') }), await openDb({ tursoUrl: f.url, tursoToken: 'tok' })]) {
+    await db.run(`INSERT INTO custom_quests (id, user_id, data, created_at) VALUES ('x', 1, '{}', 1)`);
+    await assert.rejects(db.batch([
+      [`INSERT INTO custom_quests (id, user_id, data, created_at) VALUES ('y', 1, '{}', 1)`],
+      [`INSERT INTO custom_quests (id, user_id, data, created_at) VALUES ('x', 1, '{}', 1)`],
+    ]));
+    assert.equal((await db.get('SELECT COUNT(*) AS n FROM custom_quests')).n, 1, db.kind);
+    const blob = Buffer.from([0, 1, 2, 255]);
+    await db.run('INSERT INTO photos (name, user_id, mime, data) VALUES (?, ?, ?, ?)', 'p', 7, 'image/png', blob);
+    assert.deepEqual((await db.get('SELECT data, user_id FROM photos')).data, blob, db.kind);
+  }
+  f.close(); rmSync(d2, { recursive: true, force: true });
 });

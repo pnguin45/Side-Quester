@@ -1,11 +1,17 @@
-# One-click deploy on Render: New > Blueprint, pick this repo.
+# Deploy on Render for free: New > Blueprint, pick this repo.
+# Data lives in a free Turso database (Render's free plan wipes its own disk).
+# Fill in TURSO_DATABASE_URL and TURSO_AUTH_TOKEN when Render asks.
 services:
   - type: web
     name: sidequest
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
     envVars:
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
       - key: COOKIE_SECURE
         value: "true"
       - key: TRUST_PROXY
@@ -14,7 +20,3 @@ services:
         generateValue: true
       - key: ANTHROPIC_API_KEY
         sync: false
-    disk:
-      name: data
-      mountPath: /data
-      sizeGB: 1

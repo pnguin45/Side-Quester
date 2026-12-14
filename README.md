@@ -29,17 +29,22 @@ Copy `.env.example` and set what you need, or pass the variables directly:
 
 | Variable | What it does |
 | --- | --- |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Store everything (including photos) in a hosted [Turso](https://turso.tech) database. Leave unset to use a local SQLite file. |
+| `DATA_DIR` | Where the local database lives without Turso (default `./data`) |
 | `PORT` | Port to listen on (default 3000) |
-| `DATA_DIR` | Where the SQLite database and photos live (default `./data`). Use a persistent disk in production. |
 | `COOKIE_SECURE` | `true` when served over HTTPS |
 | `TRUST_PROXY` | `true` behind a reverse proxy, so rate limits see real IPs |
 | `ANTHROPIC_API_KEY` | Turns on the Quest Master |
 | `QUEST_MASTER_MODEL` | Model for the Quest Master (default `claude-haiku-5-5`) |
 | `SESSION_SECRET` | Long random string; keeps Quest Master quests valid across restarts |
 
-## Deploy
+## Deploy for free (Render + Turso)
 
-**Render**: New → Blueprint → pick this repo. `render.yaml` sets up the service, HTTPS settings and a 1 GB disk for the database and photos. Add your `ANTHROPIC_API_KEY` if you want the Quest Master.
+1. **Make the database.** Sign up at [turso.tech](https://turso.tech), create a database, and copy two things from its page: the **database URL** (`libsql://…`) and a new **auth token**. The free plan is plenty for a group of friends.
+2. **Deploy.** On [Render](https://render.com): New → Blueprint → pick this repo. Paste the URL and token when it asks. Leave `ANTHROPIC_API_KEY` blank unless you want the Quest Master.
+3. **Open it** at the address Render gives you. On iPhone: Safari → Share → Add to Home Screen. On Android: Chrome → ⋮ → Install app.
+
+On Render's free plan the server sleeps after 15 minutes without visitors and takes about a minute to wake on the next visit. Your data is safe in Turso the whole time. A paid Render plan ($7/month) stays awake.
 
 **Anywhere with Docker** (Fly.io, Railway, a VPS):
 
@@ -48,7 +53,7 @@ docker build -t sidequest .
 docker run -p 3000:3000 -v sidequest-data:/data -e COOKIE_SECURE=true -e TRUST_PROXY=true sidequest
 ```
 
-Mount a volume at `/data`, or the database resets when the container does. One instance only: SQLite and the rate limiter live in one process, which comfortably handles thousands of users.
+Without Turso, mount a volume at `/data`, or the database resets when the container does. Run one instance: the rate limiter lives in memory.
 
 ## How it's built
 
@@ -59,17 +64,17 @@ server/
   game.js         XP, levels, streaks, achievements, rolling, daily quest (pure functions)
   quests.js       the quest catalog, one quest per line
   questmaster.js  calls Claude for custom quests
-  db.js           SQLite schema (node:sqlite, built into Node)
+  db.js           schema and storage: local SQLite (node:sqlite) or Turso over HTTP
   http.js         JSON, cookies, static files, rate limiting
 public/           the web app: plain HTML, CSS and JavaScript, no build step
-test/             API tests (node:test)
+test/             API tests (node:test), run against both storage backends
 ```
 
 Security notes:
 
 - Passwords are hashed with scrypt. Sessions are random tokens in `HttpOnly`, `SameSite=Lax` cookies, stored hashed.
 - Write requests must be JSON and same-origin, which blocks cross-site request forgery.
-- Photos are checked to be real images, stored under random names, and only shown to their owner and the owner's friends.
+- Photos are checked to be real images, stored in the database under random names, and only shown to their owner and the owner's friends.
 - Quest Master quests are signed by the server, so the browser can't make up a 500 XP quest.
 - Strict Content Security Policy: no inline scripts, no third-party scripts.
 - Sign-in, the Quest Master and party joins are rate limited.

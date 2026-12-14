@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
 
-const app = createApp();
+const app = await createApp();
 const port = +process.env.PORT || 3000;
 const server = createServer((req, res) => app.handle(req, res));
 server.listen(port, () => console.log(`Sidequest is running at http://localhost:${port}`));
