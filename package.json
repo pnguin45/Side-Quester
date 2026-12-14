@@ -1,0 +1,14 @@
+{
+  "name": "sidequest",
+  "version": "1.0.0",
+  "description": "Real-life side quests with friends: roll a quest, do it, level up.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "license": "MIT"
+}
